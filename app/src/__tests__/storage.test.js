@@ -159,6 +159,18 @@ describe('createStorage', () => {
         expect(createStorage({ STORAGE_BACKEND: 'file' })).toBeInstanceOf(FileStorage);
     });
 
+    it('builds a real Firestore client exposing the calls FirestoreStorage makes', () => {
+        // Guards dependency upgrades: the fake above cannot notice an API change.
+        const storage = createStorage({
+            STORAGE_BACKEND: 'firestore', FIRESTORE_PROJECT: 'demo-project', FIRESTORE_DATABASE: 'demo-db'
+        });
+        expect(storage.db.databaseId).toBe('demo-db');
+        const ref = storage.keyToDocRef('scheduler-state');
+        expect(ref.path).toBe('ihb-state/scheduler-state');
+        expect(typeof ref.get).toBe('function');
+        expect(typeof ref.set).toBe('function');
+    });
+
     it('returns FirestoreStorage when STORAGE_BACKEND=firestore', () => {
         const storage = createStorage({ STORAGE_BACKEND: 'firestore' });
         expect(storage).toBeInstanceOf(FirestoreStorage);
