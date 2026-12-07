@@ -1,5 +1,6 @@
 const path = require('path');
 const axios = require('axios');
+const { generateStoryJson } = require('./story-model');
 const { createStorage } = require('./storage');
 
 // Pluggable persistence backend (filesystem by default, Firestore when
@@ -96,85 +97,6 @@ function logRequest(prompt, response, error = null) {
         console.error(JSON.stringify(entry));
     } else {
         console.log(JSON.stringify(entry));
-    }
-}
-
-async function executeClaudeAPICall(prompt) {
-    const apiKey = process.env.CLAUDE_API_KEY;
-    if (!apiKey) {
-        const error = 'CLAUDE_API_KEY not configured';
-        logRequest(prompt, null, error);
-        throw new Error(error);
-    }
-
-    try {
-        const response = await axios.post(
-            'https://api.anthropic.com/v1/messages',
-            {
-                model: 'claude-haiku-4-5-20251001',
-                max_tokens: 4000,
-                system: prompt.split('\n\nGeneration Metadata:')[0],
-                messages: [{ role: 'user', content: 'Generation Metadata:' + (prompt.split('\n\nGeneration Metadata:')[1] || '') }]
-            },
-            {
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-api-key': apiKey,
-                    'anthropic-version': '2023-06-01'
-                },
-                timeout: 60000
-            }
-        );
-
-        if (!response.data || !response.data.content || !response.data.content[0]) {
-            throw new Error('Invalid response from Claude API');
-        }
-
-        let claudeResponse = response.data.content[0].text;
-        const jsonMatch = claudeResponse.match(/```json\s*(\{[\s\S]*?\})\s*```/);
-        if (jsonMatch) {
-            claudeResponse = jsonMatch[1];
-        }
-
-        try {
-            let parsedJson;
-            try {
-                parsedJson = JSON.parse(claudeResponse);
-            } catch (firstError) {
-                console.log('Initial parse failed, attempting to fix JSON...');
-                let cleaned = claudeResponse.trim();
-                cleaned = cleaned.replace(/"content":\s*"((?:[^"\\]|\\.)*)"/gs, (match, content) => {
-                    const escaped = content
-                        .replace(/\n/g, '\\n')
-                        .replace(/\r/g, '\\r')
-                        .replace(/\t/g, '\\t');
-                    return `"content": "${escaped}"`;
-                });
-                cleaned = cleaned.replace(/"shareableQuote":\s*"((?:[^"\\]|\\.)*)"/gs, (match, content) => {
-                    const escaped = content
-                        .replace(/\n/g, '\\n')
-                        .replace(/\r/g, '\\r')
-                        .replace(/\t/g, '\\t');
-                    return `"shareableQuote": "${escaped}"`;
-                });
-                parsedJson = JSON.parse(cleaned);
-            }
-
-            if (parsedJson && parsedJson.name && parsedJson.content) {
-                logRequest(prompt, parsedJson);
-                return parsedJson;
-            }
-        } catch (e) {
-            console.error('JSON parse error:', e.message);
-            console.error('Failed response sample:', claudeResponse.substring(0, 500));
-        }
-
-        logRequest(prompt, claudeResponse);
-        throw new Error('Claude API did not return a valid story JSON payload');
-    } catch (error) {
-        console.error('Claude API error:', error.message);
-        logRequest(prompt, null, error.message);
-        throw error;
     }
 }
 
@@ -279,7 +201,7 @@ CRITICAL INSTRUCTIONS:
 2. Return valid JSON with name, title, content, and shareableQuote fields
 3. The response must be suitable for saving as the daily featured story`;
 
-        const storyPayload = await executeClaudeAPICall(prompt);
+        const storyPayload = await generateStoryJson(prompt, { log: logRequest });
         const storyRecord = {
             story: {
                 name: storyPayload.name,

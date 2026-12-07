@@ -1,7 +1,7 @@
 {
   "name": "indianhistorybite",
   "version": "1.0.0",
-  "description": "Daily bite-sized stories from Indian history using Claude API",
+  "description": "Daily bite-sized stories from Indian history using Gemini on Vertex AI",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
@@ -22,7 +22,7 @@
     "helmet": "8.1.0"
   },
   "keywords": [
-    "claude",
+    "gemini",
     "api",
     "prompt",
     "web-app"
