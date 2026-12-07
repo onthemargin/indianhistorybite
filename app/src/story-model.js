@@ -21,7 +21,7 @@ const RESPONSE_SCHEMA = {
         content: { type: 'STRING' },
         shareableQuote: { type: 'STRING' }
     },
-    required: ['name', 'content']
+    required: ['name', 'title', 'content', 'shareableQuote']
 };
 
 let sharedAuth = null;

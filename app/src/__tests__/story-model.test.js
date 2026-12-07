@@ -66,7 +66,7 @@ describe('generateStoryJson', () => {
         const cfg = deps.http.post.mock.calls[0][1].generationConfig;
         expect(cfg.responseMimeType).toBe('application/json');
         expect(Object.keys(cfg.responseSchema.properties).sort()).toEqual(['content', 'name', 'shareableQuote', 'title']);
-        expect(cfg.responseSchema.required).toEqual(['name', 'content']);
+        expect(cfg.responseSchema.required).toEqual(['name', 'title', 'content', 'shareableQuote']);
     });
 
     test('returns the parsed story, joining multiple response parts', async () => {
