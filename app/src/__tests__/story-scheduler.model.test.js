@@ -22,7 +22,6 @@ describe('story-scheduler uses the Vertex story model', () => {
         mockStore.clear();
         generateStoryJson.mockReset();
         axios.post.mockReset();
-        delete process.env.PUSH_NOTIFICATION_AUDIENCE;
         delete process.env.CLAUDE_API_KEY;
         process.env.PROMPT_TEXT = 'Write a story.';
         jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -61,17 +60,14 @@ describe('story-scheduler uses the Vertex story model', () => {
         expect(mockStore.has('current-story')).toBe(false);
     });
 
-    test('the daily job still delivers push notifications over HTTP', async () => {
-        process.env.PUSH_NOTIFICATION_AUDIENCE = 'test-audience';
-        mockStore.set('push-subscriptions', { subscriptions: [{ subscription: { endpoint: 'https://push.example/abc' } }] });
+    test('the daily job generates the story and makes no outbound push calls', async () => {
         generateStoryJson.mockResolvedValue({ name: 'N', title: 'T', content: 'C', shareableQuote: 'Q' });
-        axios.post.mockResolvedValue({ status: 201, data: '' });
 
         const result = await scheduler.runDailyStoryJob({ storyDateKey: '2026-12-08' });
 
-        expect(axios.post.mock.calls[0][0]).toBe('https://push.example/abc');
-        expect(result.notificationSummary.sent).toBe(1);
-        expect(result.notificationSummary.failed).toBe(0);
+        expect(result.storyCreated).toBe(true);
+        expect(result.storyRecord.story.name).toBe('N');
+        expect(axios.post).not.toHaveBeenCalled();
     });
 
     test('source no longer references Anthropic', () => {

@@ -35,27 +35,6 @@ const rateLimiters = {
         60 * 60 * 1000,
         3,
         'Refresh limit exceeded. Please wait before requesting new content.'
-    ),
-
-    // Tight rate limit for push subscription writes
-    pushSubscribe: createRateLimiter(
-        15 * 60 * 1000,
-        10,
-        'Push subscription limit exceeded. Please try again later.'
-    ),
-
-    // Tight but slightly more permissive limit for unsubscribe requests
-    pushUnsubscribe: createRateLimiter(
-        15 * 60 * 1000,
-        20,
-        'Push unsubscribe limit exceeded. Please try again later.'
-    ),
-
-    // Very strict for admin endpoints
-    admin: createRateLimiter(
-        60 * 60 * 1000,
-        3,
-        'Admin request limit exceeded.'
     )
 };
 
@@ -99,56 +78,6 @@ const validators = {
             .withMessage('Prompt must be between 1 and 5000 characters')
             .matches(/^[a-zA-Z0-9\s.,!?'"()-]+$/)
             .withMessage('Prompt contains invalid characters')
-    ],
-    pushSubscription: [
-        body('subscription')
-            .exists()
-            .withMessage('Subscription payload is required')
-            .bail()
-            .isObject()
-            .withMessage('Subscription payload must be an object'),
-        body('subscription.endpoint')
-            .isString()
-            .withMessage('Subscription endpoint is required')
-            .bail()
-            .isLength({ min: 1, max: 2048 })
-            .withMessage('Subscription endpoint must be between 1 and 2048 characters')
-            .bail()
-            .matches(/^https:\/\/[^\s]+$/)
-            .withMessage('Subscription endpoint must be a valid HTTPS URL'),
-        body('subscription.expirationTime')
-            .optional({ nullable: true })
-            .custom((value) => value === null || Number.isInteger(value))
-            .withMessage('Subscription expirationTime must be null or an integer timestamp'),
-        body('subscription.keys')
-            .exists()
-            .withMessage('Subscription keys are required')
-            .bail()
-            .isObject()
-            .withMessage('Subscription keys must be an object'),
-        body('subscription.keys.p256dh')
-            .isString()
-            .withMessage('Subscription key p256dh is required')
-            .bail()
-            .matches(/^[A-Za-z0-9_-]{20,512}$/)
-            .withMessage('Subscription key p256dh must be valid base64url'),
-        body('subscription.keys.auth')
-            .isString()
-            .withMessage('Subscription key auth is required')
-            .bail()
-            .matches(/^[A-Za-z0-9_-]{8,256}$/)
-            .withMessage('Subscription key auth must be valid base64url')
-    ],
-    pushUnsubscribe: [
-        body('endpoint')
-            .isString()
-            .withMessage('Subscription endpoint is required')
-            .bail()
-            .isLength({ min: 1, max: 2048 })
-            .withMessage('Subscription endpoint must be between 1 and 2048 characters')
-            .bail()
-            .matches(/^https:\/\/[^\s]+$/)
-            .withMessage('Subscription endpoint must be a valid HTTPS URL')
     ]
 };
 

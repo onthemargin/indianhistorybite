@@ -39,8 +39,7 @@ function setCurrentResultFromStoryRecord(storyRecord) {
         lastModified: storyRecord.generatedAt,
         error: null,
         storyDateKey: storyRecord.storyDateKey,
-        generatedAt: storyRecord.generatedAt,
-        notificationSent: Boolean(storyRecord.notificationSent)
+        generatedAt: storyRecord.generatedAt
     };
 }
 
@@ -131,8 +130,7 @@ describe('setCurrentResultFromStoryRecord', () => {
             shareableQuote: 'Freedom is my birthright.'
         },
         generatedAt: '2026-04-01T08:00:00.000Z',
-        storyDateKey: '2026-04-01',
-        notificationSent: true
+        storyDateKey: '2026-04-01'
     };
 
     it('maps story record to the expected result shape', () => {
@@ -143,24 +141,15 @@ describe('setCurrentResultFromStoryRecord', () => {
             lastModified: '2026-04-01T08:00:00.000Z',
             error: null,
             storyDateKey: '2026-04-01',
-            generatedAt: '2026-04-01T08:00:00.000Z',
-            notificationSent: true
+            generatedAt: '2026-04-01T08:00:00.000Z'
         });
     });
 
-    it('coerces falsy notificationSent to false', () => {
-        const record = { ...fullRecord, notificationSent: undefined };
-        expect(setCurrentResultFromStoryRecord(record).notificationSent).toBe(false);
-    });
-
-    it('coerces notificationSent=0 to false', () => {
-        const record = { ...fullRecord, notificationSent: 0 };
-        expect(setCurrentResultFromStoryRecord(record).notificationSent).toBe(false);
-    });
-
-    it('coerces notificationSent=null to false', () => {
-        const record = { ...fullRecord, notificationSent: null };
-        expect(setCurrentResultFromStoryRecord(record).notificationSent).toBe(false);
+    it('drops notification fields left on old stored records', () => {
+        const record = { ...fullRecord, notificationSent: true, notification: { title: 'x' } };
+        const result = setCurrentResultFromStoryRecord(record);
+        expect(result).not.toHaveProperty('notificationSent');
+        expect(result).not.toHaveProperty('notification');
     });
 
     it('preserves the story object reference (not deep-cloned)', () => {
@@ -176,7 +165,6 @@ describe('setCurrentResultFromStoryRecord', () => {
         };
         const result = setCurrentResultFromStoryRecord(minimal);
         expect(result.response).toEqual({ name: 'A', content: 'B' });
-        expect(result.notificationSent).toBe(false);
     });
 });
 
@@ -317,8 +305,7 @@ describe('file I/O — saveDailyStory / loadDailyStoryFromStorage', () => {
         const record = {
             story: { name: 'Chandragupta', title: 'Founder', content: 'Built an empire.', shareableQuote: 'Unity.' },
             generatedAt: '2026-04-01T00:00:00.000Z',
-            storyDateKey: '2026-04-01',
-            notificationSent: false
+            storyDateKey: '2026-04-01'
         };
         await saveDailyStory(record);
         const loaded = await loadDailyStoryFromStorage();
@@ -329,20 +316,17 @@ describe('file I/O — saveDailyStory / loadDailyStoryFromStorage', () => {
         const first = {
             story: { name: 'A', content: 'First' },
             generatedAt: '2026-01-01T00:00:00.000Z',
-            storyDateKey: '2026-01-01',
-            notificationSent: false
+            storyDateKey: '2026-01-01'
         };
         const second = {
             story: { name: 'B', content: 'Second' },
             generatedAt: '2026-01-02T00:00:00.000Z',
-            storyDateKey: '2026-01-02',
-            notificationSent: true
+            storyDateKey: '2026-01-02'
         };
         await saveDailyStory(first);
         await saveDailyStory(second);
         const loaded = await loadDailyStoryFromStorage();
         expect(loaded.story.name).toBe('B');
-        expect(loaded.notificationSent).toBe(true);
     });
 
     it('saveDailyStory creates runtime/data directory if missing', async () => {
@@ -351,8 +335,7 @@ describe('file I/O — saveDailyStory / loadDailyStoryFromStorage', () => {
         const record = {
             story: { name: 'X', content: 'Y' },
             generatedAt: '2026-01-01T00:00:00.000Z',
-            storyDateKey: '2026-01-01',
-            notificationSent: false
+            storyDateKey: '2026-01-01'
         };
         await saveDailyStory(record);
         const loaded = await loadDailyStoryFromStorage();
@@ -368,8 +351,7 @@ describe('file I/O — saveDailyStory / loadDailyStoryFromStorage', () => {
         const record = {
             story: { name: 'Z', content: 'W' },
             generatedAt: '2026-01-01T00:00:00.000Z',
-            storyDateKey: '2026-01-01',
-            notificationSent: false
+            storyDateKey: '2026-01-01'
         };
         await saveDailyStory(record);
         const raw = await fsp.readFile(testStoryPath, 'utf8');
@@ -541,8 +523,7 @@ describe('story record construction', () => {
                 shareableQuote: storyPayload.shareableQuote || ''
             },
             generatedAt,
-            storyDateKey,
-            notificationSent: options.notificationSent ?? false
+            storyDateKey
         };
     }
 
@@ -556,7 +537,7 @@ describe('story record construction', () => {
         const record = buildStoryRecord(payload, '2026-04-01T00:00:00.000Z', '2026-04-01', {});
         expect(record.story.name).toBe('Bhagat Singh');
         expect(record.story.title).toBe('Revolutionary');
-        expect(record.notificationSent).toBe(false);
+        expect(record).not.toHaveProperty('notificationSent');
     });
 
     it('defaults title to empty string when missing', () => {
@@ -569,27 +550,6 @@ describe('story record construction', () => {
         const payload = { name: 'A', content: 'B' };
         const record = buildStoryRecord(payload, '2026-01-01T00:00:00.000Z', '2026-01-01', {});
         expect(record.story.shareableQuote).toBe('');
-    });
-
-    it('respects notificationSent option', () => {
-        const payload = { name: 'A', content: 'B' };
-        const record = buildStoryRecord(payload, '2026-01-01T00:00:00.000Z', '2026-01-01', { notificationSent: true });
-        expect(record.notificationSent).toBe(true);
-    });
-
-    it('defaults notificationSent to false via nullish coalescing', () => {
-        const payload = { name: 'A', content: 'B' };
-        const withUndef = buildStoryRecord(payload, '2026-01-01T00:00:00.000Z', '2026-01-01', { notificationSent: undefined });
-        const withNull = buildStoryRecord(payload, '2026-01-01T00:00:00.000Z', '2026-01-01', { notificationSent: null });
-        expect(withUndef.notificationSent).toBe(false);
-        expect(withNull.notificationSent).toBe(false);
-    });
-
-    it('does NOT default notificationSent=0 to false (0 is not nullish)', () => {
-        const payload = { name: 'A', content: 'B' };
-        const record = buildStoryRecord(payload, '2026-01-01T00:00:00.000Z', '2026-01-01', { notificationSent: 0 });
-        // ?? only triggers on null/undefined, so 0 stays 0
-        expect(record.notificationSent).toBe(0);
     });
 });
 

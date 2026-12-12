@@ -82,8 +82,7 @@ describe('GET /indianhistorybite/api/result', () => {
                 shareableQuote: 'Quote here'
             },
             generatedAt: '2026-03-29T10:00:00.000Z',
-            storyDateKey: '2026-03-29',
-            notificationSent: false
+            storyDateKey: '2026-03-29'
         };
         await fsp.writeFile(
             path.join(runtimeDataDir, 'current-story.json'),

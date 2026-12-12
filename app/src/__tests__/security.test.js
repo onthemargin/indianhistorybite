@@ -6,16 +6,14 @@ const security = require('../security');
 describe('security module', () => {
     // ── Rate limiter creation ──────────────────────────────────
     describe('rateLimiters', () => {
-        it('exports general, refresh, and admin limiters', () => {
+        it('exports general and refresh limiters', () => {
             expect(security.rateLimiters.general).toBeDefined();
             expect(security.rateLimiters.refresh).toBeDefined();
-            expect(security.rateLimiters.admin).toBeDefined();
         });
 
         it('each limiter is a function (middleware)', () => {
             expect(typeof security.rateLimiters.general).toBe('function');
             expect(typeof security.rateLimiters.refresh).toBe('function');
-            expect(typeof security.rateLimiters.admin).toBe('function');
         });
     });
 

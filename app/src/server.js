@@ -22,21 +22,6 @@ app.set('trust proxy', 1); // nginx is the only proxy; enables real client IP fo
 const port = process.env.PORT || 3001;
 const basePath = process.env.BASE_PATH || '/indianhistorybite';
 
-const vapidPublicKey = process.env.VAPID_PUBLIC_KEY || '';
-const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY || '';
-const pushConfigured = Boolean(vapidPublicKey && vapidPrivateKey);
-
-if (!pushConfigured) {
-    console.warn('Web push is disabled because VAPID keys are not fully configured');
-}
-
-function buildPushPublicConfig() {
-    return {
-        pushSupported: pushConfigured,
-        vapidPublicKey: pushConfigured ? vapidPublicKey : null
-    };
-}
-
 const handleAsyncRoute = (handler) => async (req, res, next) => {
     try {
         await handler(req, res, next);
@@ -112,89 +97,6 @@ const getResultHandler = async (req, res) => {
 app.get(basePath + '/api/result', getResultHandler);
 app.get('/api/result', getResultHandler);
 
-app.get(basePath + '/api/config', (req, res) => {
-    res.json(buildPushPublicConfig());
-});
-app.get('/api/config', (req, res) => {
-    res.json(buildPushPublicConfig());
-});
-
-// Push subscription routes with rate limiting and validation
-const pushSubscribeMiddleware = [
-    security.rateLimiters.pushSubscribe,
-    security.validators.pushSubscription,
-    security.handleValidationErrors
-];
-
-app.post(basePath + '/api/push/subscribe', ...pushSubscribeMiddleware, handleAsyncRoute(async (req, res) => {
-    const result = await scheduler.upsertPushSubscription(req.body.subscription);
-    res.json({ success: true, ...result });
-}));
-app.post('/api/push/subscribe', ...pushSubscribeMiddleware, handleAsyncRoute(async (req, res) => {
-    const result = await scheduler.upsertPushSubscription(req.body.subscription);
-    res.json({ success: true, ...result });
-}));
-
-const pushUnsubscribeMiddleware = [
-    security.rateLimiters.pushUnsubscribe,
-    security.validators.pushSubscription,
-    security.handleValidationErrors
-];
-
-app.post(basePath + '/api/push/unsubscribe', ...pushUnsubscribeMiddleware, handleAsyncRoute(async (req, res) => {
-    const result = await scheduler.removePushSubscription(req.body.subscription);
-    res.json({ success: true, ...result });
-}));
-app.post('/api/push/unsubscribe', ...pushUnsubscribeMiddleware, handleAsyncRoute(async (req, res) => {
-    const result = await scheduler.removePushSubscription(req.body.subscription);
-    res.json({ success: true, ...result });
-}));
-
-// Push delivery status tracking (protected)
-const postPushDeliveryHandler = async (req, res) => {
-    const endpoint = req.body && typeof req.body.endpoint === 'string' ? req.body.endpoint.trim() : '';
-    const status = req.body && typeof req.body.status === 'string' ? req.body.status.trim() : '';
-    const allowedStatuses = new Set(['sent', 'failed', 'expired']);
-
-    if (!endpoint || !allowedStatuses.has(status)) {
-        return res.status(400).json({ error: 'endpoint and valid status (sent/failed/expired) are required' });
-    }
-
-    try {
-        const subscription = await scheduler.recordPushDeliveryStatus({
-            endpoint,
-            status,
-            storyDateKey: req.body && req.body.storyDateKey,
-            errorMessage: req.body && req.body.errorMessage,
-            deliveredAt: req.body && req.body.deliveredAt
-        });
-        return res.json({ success: true, subscription });
-    } catch (error) {
-        console.error('Push delivery status error:', error);
-        return res.status(500).json({
-            error: process.env.NODE_ENV === 'production' ? 'Failed to record push delivery status' : error.message,
-            success: false
-        });
-    }
-};
-app.post(basePath + '/api/push/delivery-status', security.rateLimiters.admin, security.requireApiKey, postPushDeliveryHandler);
-app.post('/api/push/delivery-status', security.rateLimiters.admin, security.requireApiKey, postPushDeliveryHandler);
-
-// Admin status endpoint (protected)
-const getAdminStatusHandler = async (req, res) => {
-    try {
-        return res.json(await scheduler.buildAdminStatusResponse());
-    } catch (error) {
-        console.error('Admin status error:', error);
-        return res.status(500).json({
-            error: process.env.NODE_ENV === 'production' ? 'Failed to load admin status' : error.message,
-            success: false
-        });
-    }
-};
-app.get(basePath + '/api/admin/status', security.rateLimiters.admin, security.requireApiKey, getAdminStatusHandler);
-app.get('/api/admin/status', security.rateLimiters.admin, security.requireApiKey, getAdminStatusHandler);
-
 // storyDateKey flows into storage keys and the generation prompt — reject
 // anything that isn't a bare YYYY-MM-DD before it reaches the scheduler.
 const validateOptionalStoryDateKey = (req, res, next) => {
@@ -213,10 +115,7 @@ const postRefreshHandler = async (req, res) => {
     console.log('Manual daily story generation triggered');
     try {
         const result = await scheduler.generateAndStoreDailyStory({
-            storyDateKey: req.body && req.body.storyDateKey,
-            notificationSent: req.body && typeof req.body.notificationSent === 'boolean'
-                ? req.body.notificationSent
-                : false
+            storyDateKey: req.body && req.body.storyDateKey
         });
         res.json({ message: 'Daily story generated', success: true, result });
     } catch (error) {
@@ -263,7 +162,6 @@ const server = app.listen(port, '127.0.0.1', () => {
     console.log(`Server running at http://localhost:${port}`);
     console.log(`Access the app at ${basePath}`);
     console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
-    console.log(`Web push notifications: ${pushConfigured ? 'ENABLED' : 'DISABLED'}`);
     if (process.env.APP_API_KEY) {
         console.log('API key protection: ENABLED');
     } else {

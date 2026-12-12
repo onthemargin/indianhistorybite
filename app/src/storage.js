@@ -4,8 +4,7 @@ const fsp = require('fs/promises');
 // Pluggable JSON-document storage.
 //
 // All persistent state is a small JSON document addressed by a logical key:
-//   current-story, push-subscriptions, push-send-ledger, push-delivery-log,
-//   and stories/<YYYY-MM-DD> for the per-day archive.
+//   current-story, and stories/<YYYY-MM-DD> for the per-day archive.
 //
 // FileStorage (default) writes those documents under runtime/data/ exactly as
 // the app always has, so existing behaviour and tests are unchanged.

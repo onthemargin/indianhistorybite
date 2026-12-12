@@ -1,5 +1,4 @@
 const path = require('path');
-const axios = require('axios');
 const { generateStoryJson } = require('./story-model');
 const { createStorage } = require('./storage');
 
@@ -13,9 +12,6 @@ const currentStoryPath = path.join(runtimeDataDir, 'current-story.json');
 
 // Logical storage keys — see storage.js for the per-backend mapping.
 const CURRENT_STORY_KEY = 'current-story';
-const SUBSCRIPTIONS_KEY = 'push-subscriptions';
-const NOTIFICATION_LEDGER_KEY = 'push-send-ledger';
-const PUSH_DELIVERY_LOG_KEY = 'push-delivery-log';
 const storyArchiveKey = (storyDateKey) => `stories/${storyDateKey}`;
 
 function getStoryDateKey(date = new Date()) {
@@ -34,58 +30,6 @@ function createEmptyCurrentResult() {
 let currentResult = createEmptyCurrentResult();
 let requestQueue = [];
 let isCurrentlyProcessing = false;
-
-function configurePushNotifications() {
-    if (!process.env.PUSH_NOTIFICATION_AUDIENCE) {
-        return false;
-    }
-    return true;
-}
-
-function getSubscriptionIdentifier(subscription) {
-    return subscription.endpoint;
-}
-
-function createSendLedgerKey(storyDateKey, subscriptionIdentifier) {
-    return `${storyDateKey}::${subscriptionIdentifier}`;
-}
-
-function buildStoryAppUrl(storyDateKey) {
-    const basePath = process.env.BASE_PATH || '/indianhistorybite';
-    const searchParams = new URLSearchParams({ story: storyDateKey });
-    return `${basePath}/?${searchParams.toString()}`;
-}
-
-function buildNotificationPayload(storyRecord) {
-    const teaser = storyRecord.story.shareableQuote || storyRecord.story.title || 'Tap to read today\u2019s Indian History Bite.';
-
-    return {
-        title: storyRecord.story.name,
-        body: teaser,
-        url: buildStoryAppUrl(storyRecord.storyDateKey),
-        tag: storyRecord.storyDateKey,
-        storyDateKey: storyRecord.storyDateKey
-    };
-}
-
-// Simple per-file async mutex to prevent concurrent read-modify-write races
-const fileLocks = new Map();
-
-async function withFileLock(filePath, fn) {
-    if (!fileLocks.has(filePath)) {
-        fileLocks.set(filePath, Promise.resolve());
-    }
-    const prev = fileLocks.get(filePath);
-    let resolve;
-    const next = new Promise(r => { resolve = r; });
-    fileLocks.set(filePath, next);
-    await prev;
-    try {
-        return await fn();
-    } finally {
-        resolve();
-    }
-}
 
 function logRequest(prompt, response, error = null) {
     const entry = {
@@ -112,30 +56,6 @@ async function loadDailyStoryFromStorage(storyDateKey) {
     return storage.read(key, null);
 }
 
-async function loadSubscriptions() {
-    const data = await storage.read(SUBSCRIPTIONS_KEY, { subscriptions: [] });
-    if (!Array.isArray(data.subscriptions)) {
-        return { subscriptions: [] };
-    }
-    return data;
-}
-
-async function saveSubscriptions(data) {
-    await storage.write(SUBSCRIPTIONS_KEY, data);
-}
-
-async function loadNotificationLedger() {
-    const data = await storage.read(NOTIFICATION_LEDGER_KEY, { entries: {} });
-    if (!data.entries || typeof data.entries !== 'object' || Array.isArray(data.entries)) {
-        return { entries: {} };
-    }
-    return data;
-}
-
-async function saveNotificationLedger(data) {
-    await storage.write(NOTIFICATION_LEDGER_KEY, data);
-}
-
 function setCurrentResultFromStoryRecord(storyRecord) {
     currentResult = {
         response: storyRecord.story,
@@ -143,9 +63,7 @@ function setCurrentResultFromStoryRecord(storyRecord) {
         lastModified: storyRecord.generatedAt,
         error: null,
         storyDateKey: storyRecord.storyDateKey,
-        generatedAt: storyRecord.generatedAt,
-        notificationSent: Boolean(storyRecord.notificationSent),
-        notification: storyRecord.notification || null
+        generatedAt: storyRecord.generatedAt
     };
     return currentResult;
 }
@@ -210,10 +128,8 @@ CRITICAL INSTRUCTIONS:
                 shareableQuote: storyPayload.shareableQuote || ''
             },
             generatedAt,
-            storyDateKey,
-            notificationSent: options.notificationSent ?? false
+            storyDateKey
         };
-        storyRecord.notification = buildNotificationPayload(storyRecord);
 
         await saveDailyStory(storyRecord);
         return setCurrentResultFromStoryRecord(storyRecord);
@@ -240,350 +156,19 @@ async function ensureDailyStoryForDate(storyDateKey = getStoryDateKey()) {
         return { storyRecord: storedStory, created: false };
     }
 
-    await generateAndStoreDailyStory({ storyDateKey, notificationSent: false });
+    await generateAndStoreDailyStory({ storyDateKey });
     const refreshedStory = await loadDailyStoryFromStorage();
     return { storyRecord: refreshedStory, created: true };
-}
-
-function createPushPayload(storyRecord) {
-    return JSON.stringify({
-        title: 'Indian History Bite',
-        body: `${storyRecord.story.name}: ${storyRecord.story.title || 'Today\'s story is ready.'}`,
-        storyDateKey: storyRecord.storyDateKey,
-        path: process.env.BASE_PATH || '/indianhistorybite',
-        quote: storyRecord.story.shareableQuote || ''
-    });
-}
-
-function isGoneSubscriptionError(error) {
-    const statusCode = error && error.statusCode;
-    if (statusCode === 404 || statusCode === 410) {
-        return true;
-    }
-
-    const body = String((error && error.body) || '').toLowerCase();
-    return body.includes('invalid') || body.includes('expired') || body.includes('unsubscribed');
-}
-
-async function recordLedgerAttempt(ledger, ledgerKey, entry) {
-    ledger.entries[ledgerKey] = {
-        ...(ledger.entries[ledgerKey] || {}),
-        ...entry
-    };
-    await saveNotificationLedger(ledger);
-}
-
-async function sendPushNotification(subscription, payload) {
-    return axios.post(subscription.endpoint, payload, {
-        headers: {
-            'Content-Type': 'application/json',
-            'X-Notification-Audience': process.env.PUSH_NOTIFICATION_AUDIENCE
-        },
-        timeout: 15000,
-        validateStatus: () => true
-    }).then((response) => {
-        if (response.status >= 200 && response.status < 300) {
-            return { statusCode: response.status };
-        }
-
-        const error = new Error(`Push delivery failed with status ${response.status}`);
-        error.statusCode = response.status;
-        error.body = typeof response.data === 'string' ? response.data : JSON.stringify(response.data);
-        throw error;
-    });
-}
-
-async function sendNotificationsForStory(storyRecord) {
-    const pushConfigured = configurePushNotifications();
-    const subscriptionsData = await loadSubscriptions();
-    const ledger = await loadNotificationLedger();
-
-    if (!pushConfigured) {
-        return {
-            storyDateKey: storyRecord.storyDateKey,
-            pushConfigured: false,
-            sent: 0,
-            skipped: subscriptionsData.subscriptions.length,
-            removed: 0,
-            failed: 0,
-            totalSubscriptions: subscriptionsData.subscriptions.length,
-            results: []
-        };
-    }
-
-    const payload = createPushPayload(storyRecord);
-    const remainingSubscriptions = [];
-    const results = [];
-    let sent = 0;
-    let skipped = 0;
-    let removed = 0;
-    let failed = 0;
-
-    for (const subscriptionRecord of subscriptionsData.subscriptions) {
-        const subscription = subscriptionRecord.subscription || subscriptionRecord;
-        const subscriptionIdentifier = getSubscriptionIdentifier(subscription);
-        const ledgerKey = createSendLedgerKey(storyRecord.storyDateKey, subscriptionIdentifier);
-        const existingEntry = ledger.entries[ledgerKey];
-
-        if (existingEntry && existingEntry.status === 'sent') {
-            skipped += 1;
-            remainingSubscriptions.push(subscriptionRecord);
-            results.push({ subscriptionIdentifier, status: 'skipped' });
-            continue;
-        }
-
-        try {
-            const response = await sendPushNotification(subscription, payload);
-            await recordLedgerAttempt(ledger, ledgerKey, {
-                storyDateKey: storyRecord.storyDateKey,
-                subscriptionIdentifier,
-                status: 'sent',
-                sentAt: new Date().toISOString(),
-                statusCode: response.statusCode
-            });
-            remainingSubscriptions.push(subscriptionRecord);
-            sent += 1;
-            results.push({ subscriptionIdentifier, status: 'sent', statusCode: response.statusCode });
-        } catch (error) {
-            if (isGoneSubscriptionError(error)) {
-                removed += 1;
-                results.push({
-                    subscriptionIdentifier,
-                    status: 'removed',
-                    statusCode: error.statusCode,
-                    error: error.body || error.message
-                });
-                continue;
-            }
-
-            failed += 1;
-            await recordLedgerAttempt(ledger, ledgerKey, {
-                storyDateKey: storyRecord.storyDateKey,
-                subscriptionIdentifier,
-                status: 'failed',
-                lastAttemptAt: new Date().toISOString(),
-                statusCode: error.statusCode || null,
-                error: error.body || error.message
-            });
-            remainingSubscriptions.push(subscriptionRecord);
-            results.push({
-                subscriptionIdentifier,
-                status: 'failed',
-                statusCode: error.statusCode,
-                error: error.body || error.message
-            });
-        }
-    }
-
-    subscriptionsData.subscriptions = remainingSubscriptions;
-    await saveSubscriptions(subscriptionsData);
-
-    return {
-        storyDateKey: storyRecord.storyDateKey,
-        pushConfigured: true,
-        sent,
-        skipped,
-        removed,
-        failed,
-        totalSubscriptions: subscriptionsData.subscriptions.length,
-        results
-    };
 }
 
 async function runDailyStoryJob(options = {}) {
     const storyDateKey = options.storyDateKey || getStoryDateKey();
     const { storyRecord, created } = await ensureDailyStoryForDate(storyDateKey);
-    const notificationSummary = await sendNotificationsForStory(storyRecord);
-    const notificationSent = notificationSummary.pushConfigured ? notificationSummary.failed === 0 : false;
-
-    if (storyRecord.notificationSent !== notificationSent) {
-        storyRecord.notificationSent = notificationSent;
-        await saveDailyStory(storyRecord);
-        setCurrentResultFromStoryRecord(storyRecord);
-    }
 
     return {
         storyDateKey,
         storyCreated: created,
-        notificationSummary,
         storyRecord
-    };
-}
-
-async function upsertPushSubscription(subscription) {
-    return withFileLock(SUBSCRIPTIONS_KEY, async () => {
-        const subscriptionIdentifier = getSubscriptionIdentifier(subscription);
-        const subscriptionsData = await loadSubscriptions();
-        const now = new Date().toISOString();
-        const nextSubscriptions = subscriptionsData.subscriptions.filter((item) => {
-            const existingSubscription = item.subscription || item;
-            return getSubscriptionIdentifier(existingSubscription) !== subscriptionIdentifier;
-        });
-
-        nextSubscriptions.push({
-            subscription,
-            createdAt: now,
-            updatedAt: now,
-            active: true
-        });
-
-        subscriptionsData.subscriptions = nextSubscriptions;
-        await saveSubscriptions(subscriptionsData);
-        return { subscriptionIdentifier, count: nextSubscriptions.length };
-    });
-}
-
-async function removePushSubscription(subscription) {
-    return withFileLock(SUBSCRIPTIONS_KEY, async () => {
-        const subscriptionIdentifier = getSubscriptionIdentifier(subscription);
-        const subscriptionsData = await loadSubscriptions();
-        const nextSubscriptions = subscriptionsData.subscriptions.filter((item) => {
-            const existingSubscription = item.subscription || item;
-            return getSubscriptionIdentifier(existingSubscription) !== subscriptionIdentifier;
-        });
-        const removed = nextSubscriptions.length !== subscriptionsData.subscriptions.length;
-        subscriptionsData.subscriptions = nextSubscriptions;
-        await saveSubscriptions(subscriptionsData);
-        return { subscriptionIdentifier, removed, count: nextSubscriptions.length };
-    });
-}
-
-function logPushEvent(event, details = {}, level = 'info') {
-    const entry = {
-        timestamp: new Date().toISOString(),
-        category: 'push',
-        event,
-        ...details
-    };
-
-    const target = level === 'error' ? console.error : console.log;
-    target(JSON.stringify(entry));
-}
-
-async function deactivateSubscription(endpoint, reason) {
-    return withFileLock(SUBSCRIPTIONS_KEY, async () => {
-    const subscriptionsData = await loadSubscriptions();
-    const index = subscriptionsData.subscriptions.findIndex((item) => {
-        const sub = item.subscription || item;
-        return getSubscriptionIdentifier(sub) === endpoint;
-    });
-
-    if (index === -1) {
-        return null;
-    }
-
-    const now = new Date().toISOString();
-    subscriptionsData.subscriptions[index] = {
-        ...subscriptionsData.subscriptions[index],
-        active: false,
-        updatedAt: now,
-        deactivatedAt: now,
-        deactivationReason: reason
-    };
-
-    if (reason === 'removed') {
-        logPushEvent('subscription_removed', { endpoint, active: false });
-    } else {
-        logPushEvent('subscription_expired_or_deactivated', { endpoint, active: false, reason });
-    }
-
-    await saveSubscriptions(subscriptionsData);
-    return subscriptionsData.subscriptions[index];
-    });
-}
-
-async function loadPushDeliveryLog() {
-    return storage.read(PUSH_DELIVERY_LOG_KEY, []);
-}
-
-const DELIVERY_LOG_MAX_ENTRIES = 1000;
-
-async function appendPushDeliveryLog(entry) {
-    return withFileLock(PUSH_DELIVERY_LOG_KEY, async () => {
-        let entries = await loadPushDeliveryLog();
-        entries.push(entry);
-        if (entries.length > DELIVERY_LOG_MAX_ENTRIES) {
-            entries = entries.slice(entries.length - DELIVERY_LOG_MAX_ENTRIES);
-        }
-        await storage.write(PUSH_DELIVERY_LOG_KEY, entries);
-    });
-}
-
-async function recordPushDeliveryStatus({ endpoint, status, storyDateKey, errorMessage = null, deliveredAt }) {
-    const timestamp = deliveredAt || new Date().toISOString();
-
-    await appendPushDeliveryLog({  // already locked internally
-        endpoint,
-        status,
-        storyDateKey: storyDateKey || null,
-        deliveredAt: timestamp,
-        errorMessage
-    });
-
-    return withFileLock(SUBSCRIPTIONS_KEY, async () => {
-        const subscriptionsData = await loadSubscriptions();
-        const index = subscriptionsData.subscriptions.findIndex((item) => {
-            const sub = item.subscription || item;
-            return getSubscriptionIdentifier(sub) === endpoint;
-        });
-
-        if (index >= 0) {
-            const record = subscriptionsData.subscriptions[index];
-            record.updatedAt = timestamp;
-            record.lastDeliveryStatus = status;
-            record.lastDeliveredAt = timestamp;
-
-            if (status === 'sent') {
-                record.lastSuccessfulDeliveryAt = timestamp;
-            } else if (status === 'expired') {
-                record.active = false;
-                record.deactivatedAt = timestamp;
-                record.deactivationReason = 'expired';
-            }
-
-            await saveSubscriptions(subscriptionsData);
-            logPushEvent(
-                status === 'sent' ? 'notification_sent' : status === 'failed' ? 'notification_failed' : 'subscription_expired_or_deactivated',
-                { endpoint, storyDateKey: storyDateKey || null, ...(errorMessage ? { errorMessage } : {}), ...(status === 'expired' ? { reason: 'expired' } : {}) },
-                status === 'sent' ? 'info' : 'error'
-            );
-            return record;
-        }
-
-        logPushEvent(
-            status === 'sent' ? 'notification_sent' : status === 'failed' ? 'notification_failed' : 'subscription_expired_or_deactivated',
-            { endpoint, storyDateKey: storyDateKey || null, ...(errorMessage ? { errorMessage } : {}), ...(status === 'expired' ? { reason: 'expired' } : {}) },
-            status === 'sent' ? 'info' : 'error'
-        );
-        return null;
-    });
-}
-
-async function buildAdminStatusResponse() {
-    const [subscriptionsData, deliveryLog, storedStory] = await Promise.all([
-        loadSubscriptions(),
-        loadPushDeliveryLog(),
-        loadDailyStoryFromStorage()
-    ]);
-
-    const subscriptions = subscriptionsData.subscriptions || [];
-    const todayDateKey = storedStory && storedStory.storyDateKey ? storedStory.storyDateKey : getStoryDateKey();
-    const todaysDeliveries = deliveryLog.filter(entry => entry.storyDateKey === todayDateKey);
-
-    return {
-        generatedAt: new Date().toISOString(),
-        todayStoryDate: todayDateKey,
-        subscriptions: {
-            total: subscriptions.length,
-            active: subscriptions.filter(s => s.active !== false).length,
-            inactive: subscriptions.filter(s => s.active === false).length
-        },
-        sends: {
-            todayTotal: todaysDeliveries.length,
-            todaySent: todaysDeliveries.filter(e => e.status === 'sent').length,
-            todayFailed: todaysDeliveries.filter(e => e.status === 'failed').length,
-            todayExpired: todaysDeliveries.filter(e => e.status === 'expired').length
-        }
     };
 }
 
@@ -611,21 +196,11 @@ module.exports = {
     currentStoryPath,
     getCurrentResult: () => currentResult,
     getStoryDateKey,
-    getSubscriptionIdentifier,
-    createSendLedgerKey,
     loadDailyStoryFromStorage,
     setCurrentResultFromStoryRecord,
     setCurrentResultError,
     generateAndStoreDailyStory,
     ensureDailyStoryForDate,
     initializeCurrentStory,
-    runDailyStoryJob,
-    upsertPushSubscription,
-    removePushSubscription,
-    loadSubscriptions,
-    loadNotificationLedger,
-    deactivateSubscription,
-    recordPushDeliveryStatus,
-    buildAdminStatusResponse,
-    loadPushDeliveryLog
+    runDailyStoryJob
 };

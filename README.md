@@ -53,7 +53,7 @@ This application uses **Gemini on Google Cloud Vertex AI**, which is a paid serv
 - 🎨 **Modern interface** - Clean, readable design with formatted content
 - 🔄 **Auto-refresh** - File watching triggers automatic content updates
 - 🔒 **Security-first** - Rate limiting, CORS, helmet protection, input sanitization
-- 🔑 **API protection** - Optional API key authentication for admin endpoints
+- 🔑 **API protection** - API key authentication for the story generation endpoints
 
 ## 🏗️ Project Structure
 
@@ -119,7 +119,7 @@ npm install
 
 **Dependencies installed:**
 - `express` - Web server framework
-- `axios` - HTTP client for the Vertex AI and push endpoints
+- `axios` - HTTP client for Vertex AI
 - `google-auth-library` - Google credentials for Vertex AI
 - `dotenv` - Environment variable management
 - `helmet` - Security headers
@@ -930,7 +930,7 @@ npm outdated
 ### Rate Limiting
 - ✅ Already configured in `security.js`
 - ✅ General API: 100 req/15 min
-- ✅ Refresh endpoint: 10 req/hour
+- ✅ Refresh endpoint: 3 req/hour
 - ✅ Adjust limits in `app/src/security.js` if needed
 
 ### Input Sanitization
@@ -953,21 +953,32 @@ Main application interface (HTML page)
 ---
 
 #### GET `/indianhistorybite/api/result`
-Get current story data
+Get the current daily story. Add `?story=YYYY-MM-DD` for an archived story.
 
 **Response**:
 ```json
 {
-  "response": "{\"name\":\"Rani Lakshmibai\",\"title\":\"The Warrior Queen of Jhansi (1828-1858)\",\"content\":\"Story text...\",\"shareableQuote\":\"Quote here\"}",
+  "response": {
+    "name": "Rani Lakshmibai",
+    "title": "The Warrior Queen of Jhansi (1828-1858)",
+    "content": "Story text...",
+    "shareableQuote": "Quote here"
+  },
   "isProcessing": false,
-  "lastModified": "2025-01-15T10:30:00.000Z",
-  "error": null
+  "lastModified": "2026-12-12T02:00:26.583Z",
+  "error": null,
+  "storyDateKey": "2026-12-12",
+  "generatedAt": "2026-12-12T02:00:26.583Z"
 }
 ```
 
 **Status Codes**:
 - `200`: Success
+- `400`: Invalid date format
+- `404`: No story for that date (or none generated yet)
 - `500`: Server error
+
+The app has no notifications: there is no push opt-in, subscription storage or service worker. Open the page to read the day's story.
 
 ---
 
@@ -994,7 +1005,7 @@ x-api-key: your_app_api_key
 - `500`: Server error
 
 **Rate Limits**:
-- 10 requests per hour per IP
+- 3 requests per hour per IP
 
 ---
 
