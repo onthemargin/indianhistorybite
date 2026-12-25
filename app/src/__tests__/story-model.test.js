@@ -33,11 +33,19 @@ describe('generateStoryJson', () => {
         );
     });
 
-    test('defaults: project from ADC, us-central1, gemini-2.5-flash', async () => {
+    test('defaults: project from ADC, the global endpoint, gemini-3.5-flash', async () => {
         const deps = makeDeps(vertexReply(JSON.stringify(STORY)));
         await generateStoryJson(PROMPT, deps);
         expect(deps.http.post.mock.calls[0][0]).toBe(
-            'https://us-central1-aiplatform.googleapis.com/v1/projects/adc-project/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent'
+            'https://aiplatform.googleapis.com/v1/projects/adc-project/locations/global/publishers/google/models/gemini-3.5-flash:generateContent'
+        );
+    });
+
+    test('the global location uses the un-prefixed host', async () => {
+        const deps = makeDeps(vertexReply(JSON.stringify(STORY)), { VERTEX_LOCATION: 'global', VERTEX_MODEL: 'gemini-9-test' });
+        await generateStoryJson(PROMPT, deps);
+        expect(deps.http.post.mock.calls[0][0]).toBe(
+            'https://aiplatform.googleapis.com/v1/projects/adc-project/locations/global/publishers/google/models/gemini-9-test:generateContent'
         );
     });
 

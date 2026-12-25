@@ -6,8 +6,9 @@
 
 const axios = require('axios');
 
-const DEFAULT_LOCATION = 'us-central1';
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+// Current Gemini models are served on the global endpoint (not us-central1).
+const DEFAULT_LOCATION = 'global';
+const DEFAULT_MODEL = 'gemini-3.5-flash';
 const SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
 const METADATA_MARKER = '\n\nGeneration Metadata:';
 // These values are interpolated into the request URL, so keep them to plain names.
@@ -82,6 +83,9 @@ async function generateStoryJson(prompt, deps = {}) {
         const model = safeSetting('VERTEX_MODEL', env.VERTEX_MODEL || DEFAULT_MODEL);
         const project = safeSetting('VERTEX_PROJECT', env.VERTEX_PROJECT || await auth.getProjectId());
 
+        // The global endpoint has no region prefix on its host.
+        const host = location === 'global' ? 'aiplatform.googleapis.com' : `${location}-aiplatform.googleapis.com`;
+
         const token = await auth.getAccessToken();
         if (!token) {
             throw new Error('No Google access token available for Vertex AI');
@@ -89,7 +93,7 @@ async function generateStoryJson(prompt, deps = {}) {
 
         const [systemText, metadata = ''] = prompt.split(METADATA_MARKER);
         const response = await http.post(
-            `https://${location}-aiplatform.googleapis.com/v1/projects/${project}/locations/${location}/publishers/google/models/${model}:generateContent`,
+            `https://${host}/v1/projects/${project}/locations/${location}/publishers/google/models/${model}:generateContent`,
             {
                 systemInstruction: { parts: [{ text: systemText }] },
                 contents: [{ role: 'user', parts: [{ text: 'Generation Metadata:' + metadata }] }],
